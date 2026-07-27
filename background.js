@@ -1,57 +1,65 @@
-let tabUrlMap = {};
+// Function to update the extension icon badge counter directly from Storage
+function updateBadge() {
+  chrome.storage.local.get({ trackedData: {} }, (data) => {
+    const count = Object.keys(data.trackedData).length;
+    if (count > 0) {
+      chrome.action.setBadgeText({ text: count.toString() });
+      chrome.action.setBadgeBackgroundColor({ color: "#4688F1" }); // Professional Blue color
+    } else {
+      chrome.action.setBadgeText({ text: "" }); // Clear badge if no active tabs
+    }
+  });
+}
 
-// On startup/install, load existing data first to sync the global map variable
-chrome.storage.local.get({ trackedData: {} }, (data) => {
-  tabUrlMap = data.trackedData;
-  updateBadge();
+// Automatically sync badge whenever storage updates (fixes Service Worker wake-up bugs)
+chrome.storage.onChanged.addListener((changes, namespace) => {
+  if (namespace === "local" && changes.trackedData) {
+    updateBadge();
+  }
 });
 
-function saveToStorage() {
+// Helper to save current state to storage
+function saveToStorage(tabUrlMap) {
   chrome.storage.local.set({ trackedData: tabUrlMap });
-  updateBadge();
 }
 
-function updateBadge() {
-  const count = Object.keys(tabUrlMap).length;
-  if (count > 0) {
-    chrome.action.setBadgeText({ text: count.toString() });
-    chrome.action.setBadgeBackgroundColor({ color: "#4688F1" });
-  } else {
-    chrome.action.setBadgeText({ text: "" });
-  }
-}
-
+// Global clear function
 async function clearAllTabs() {
   await chrome.alarms.clearAll();
-  tabUrlMap = {};
-  saveToStorage();
+  saveToStorage({});
   console.log(`[${new Date().toLocaleTimeString()}] 🧹 All tracked tabs have been cleared.`);
 }
 
-function cleanUpTab(tabId) {
+// Remove single tab function
+function cleanUpTab(tabId, dataMap) {
   chrome.alarms.clear(tabId.toString());
-  delete tabUrlMap[tabId];
-  saveToStorage();
+  delete dataMap[tabId];
+  saveToStorage(dataMap);
 }
 
 // Unified message routing
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const currentTime = new Date().toLocaleTimeString();
   
-  if (message.action === "logTabAdded") {
-    console.log(`[${currentTime}] ➕ Tab added to tracking:\n   📌 Title: "${message.tabTitle}"\n   🌐 URL: ${message.tabUrl}\n   ⏱️ Interval: ${message.interval} min\n   🆔 ID: ${message.tabId}`);
-    tabUrlMap[message.tabId] = { url: message.tabUrl, interval: message.interval };
-    saveToStorage();
-    sendResponse({ status: "success" });
-  } 
-  else if (message.action === "clearAllTabs") {
-    clearAllTabs().then(() => sendResponse({ status: "cleared" }));
-    return true; // Keep channel open for async response
-  } 
-  else if (message.action === "removeSingleTab") {
-    cleanUpTab(message.tabId);
-    sendResponse({ status: "removed" });
-  }
+  chrome.storage.local.get({ trackedData: {} }, (data) => {
+    let tabUrlMap = data.trackedData;
+
+    if (message.action === "logTabAdded") {
+      console.log(`[${currentTime}] ➕ Tab added to tracking:\n   📌 Title: "${message.tabTitle}"\n   🌐 URL: ${message.tabUrl}\n   ⏱️ Interval: ${message.interval} min\n   🆔 ID: ${message.tabId}`);
+      tabUrlMap[message.tabId] = { url: message.tabUrl, interval: message.interval };
+      saveToStorage(tabUrlMap);
+      sendResponse({ status: "success" });
+    }
+    else if (message.action === "clearAllTabs") {
+      clearAllTabs().then(() => sendResponse({ status: "cleared" }));
+    }
+    else if (message.action === "removeSingleTab") {
+      cleanUpTab(message.tabId, tabUrlMap);
+      sendResponse({ status: "removed" });
+    }
+  });
+
+  return true; // Keeps messaging channel open for async operations
 });
 
 // Listen for alarm triggers to reload tabs
@@ -63,21 +71,23 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
     const tab = await chrome.tabs.get(tabId);
     chrome.tabs.reload(tabId, { bypassCache: false }, () => {
       if (chrome.runtime.lastError) {
-        cleanUpTab(tabId);
+        chrome.storage.local.get({ trackedData: {} }, (data) => cleanUpTab(tabId, data.trackedData));
       } else {
         console.log(`[${new Date().toLocaleTimeString()}] 🔄 Tab successfully reloaded: "${tab.title}"`);
       }
     });
   } catch (error) {
-    cleanUpTab(tabId);
+    chrome.storage.local.get({ trackedData: {} }, (data) => cleanUpTab(tabId, data.trackedData));
   }
 });
 
 // Clean up if user closes the tab manually
 chrome.tabs.onRemoved.addListener((tabId) => {
-  if (tabUrlMap[tabId]) {
-    cleanUpTab(tabId);
-  }
+  chrome.storage.local.get({ trackedData: {} }, (data) => {
+    if (data.trackedData[tabId]) {
+      cleanUpTab(tabId, data.trackedData);
+    }
+  });
 });
 
 // Restore tabs when browser restarts or extension updates
@@ -88,19 +98,22 @@ async function restoreTrackedTabs() {
   await chrome.alarms.clearAll();
   
   chrome.storage.local.get({ trackedData: {} }, async (data) => {
-    tabUrlMap = {};
+    let freshTabUrlMap = {};
     const previousEntries = Object.values(data.trackedData);
 
     for (const item of previousEntries) {
       if (!item || !item.url) continue;
       try {
         const newTab = await chrome.tabs.create({ url: item.url, active: false });
-        tabUrlMap[newTab.id] = { url: item.url, interval: item.interval || 5 };
-        chrome.alarms.create(newTab.id.toString(), { periodInMinutes: tabUrlMap[newTab.id].interval });
+        freshTabUrlMap[newTab.id] = { url: item.url, interval: item.interval || 5 };
+        chrome.alarms.create(newTab.id.toString(), { periodInMinutes: freshTabUrlMap[newTab.id].interval });
       } catch (e) {
         console.error("❌ Failed to restore URL:", item.url, e);
       }
     }
-    saveToStorage();
+    saveToStorage(freshTabUrlMap);
   });
 }
+
+// Initial badge update on background service worker boot up
+updateBadge();
