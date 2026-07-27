@@ -3,8 +3,14 @@
 <head>
   <meta charset="utf-8">
   <style>
-    body { width: 300px; font-family: Arial, sans-serif; padding: 10px; margin: 0; }
-    button { width: 100%; padding: 8px; margin-bottom: 10px; cursor: pointer; }
+    body { width: 320px; font-family: Arial, sans-serif; padding: 10px; margin: 0; }
+    .action-buttons { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
+    button, select { padding: 8px; cursor: pointer; border-radius: 4px; font-weight: bold; box-sizing: border-box; }
+    select { flex-grow: 1; height: 34px; border: 1px solid #ccc; font-size: 13px; }
+    #addTabBtn { flex-grow: 2; background-color: #4CAF50; color: white; border: none; height: 34px; }
+    #addTabBtn:hover { background-color: #45a049; }
+    #clearAllBtn { flex-grow: 1; background-color: #f44336; color: white; border: none; height: 34px; }
+    #clearAllBtn:hover { background-color: #da190b; }
     .tab-item { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 13px; }
     .tab-info { display: flex; justify-content: space-between; flex-grow: 1; margin-right: 10px; }
     .time { color: #666; font-weight: bold; margin-left: 10px; }
@@ -13,7 +19,17 @@
   </style>
 </head>
 <body>
-  <button id="addTabBtn">➕ Add current tab</button>
+  <div class="action-buttons">
+    <select id="intervalSelect">
+      <option value="1">1 min</option>
+      <option value="2">2 min</option>
+      <option value="5" selected>5 min</option>
+      <option value="10">10 min</option>
+      <option value="30">30 min</option>
+    </select>
+    <button id="addTabBtn">➕ Add Tab</button>
+    <button id="clearAllBtn">🧹 Clear All</button>
+  </div>
   <div id="tabsList"></div>
   <script src="popup.js"></script>
 </body>
